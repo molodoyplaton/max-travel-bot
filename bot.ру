@@ -1,0 +1,152 @@
+import time
+import requests
+
+# Вставьте токен, полученный при регистрации бота в MAX
+BOT_TOKEN = "ВАШ_ТОКЕН_БОТА_MAX"
+# ID чата или пользователя (менеджера), куда будут падать заявки
+MANAGER_CHAT_ID = 123456789 
+
+API_URL = "https://botapi.max.ru"  # Базовый эндпоинт Bot API MAX
+
+# Простое хранилище состояний пользователей в памяти
+user_state = {}
+user_data = {}
+
+def send_message(chat_id, text, buttons=None):
+    """Отправка сообщения с инлайн-кнопками в MAX."""
+    payload = {
+        "text": text,
+        "format": "markdown"
+    }
+    if buttons:
+        payload["attachments"] = [
+            {
+                "type": "inline_keyboard",
+                "payload": {"buttons": buttons}
+            }
+        ]
+    requests.post(
+        f"{API_URL}/messages",
+        params={"access_token": BOT_TOKEN, "chat_id": chat_id},
+        json=payload
+    )
+
+def main_menu(chat_id):
+    user_state[chat_id] = "MENU"
+    buttons = [
+        [{"type": "callback", "text": "🌴 Подобрать тур", "payload": "start_quiz"}],
+        [{"type": "callback", "text": "🔥 Горящие туры", "payload": "hot_tours"}],
+        [{"type": "callback", "text": "👨‍💼 Позвать менеджера", "payload": "call_manager"}]
+    ]
+    send_message(
+        chat_id,
+        "👋 Добро пожаловать в **ТурАгентство**!\nПоможем найти идеальный отдых за 1 минуту. Выберите действие:",
+        buttons
+    )
+
+def handle_callback(chat_id, payload):
+    if payload == "start_quiz":
+        user_state[chat_id] = "ASK_COUNTRY"
+        user_data[chat_id] = {}
+        buttons = [
+            [
+                {"type": "callback", "text": "🇹🇷 Турция", "payload": "country_Турция"},
+                {"type": "callback", "text": "🇦🇪 ОАЭ", "payload": "country_ОАЭ"}
+            ],
+            [
+                {"type": "callback", "text": "🇪🇬 Египет", "payload": "country_Египет"},
+                {"type": "callback", "text": "🇹🇭 Таиланд", "payload": "country_Таиланд"}
+            ],
+            [{"type": "callback", "text": "🌍 Другое направление", "payload": "country_Другое"}]
+        ]
+        send_message(chat_id, "1️⃣ В какую страну планируете поехать?", buttons)
+
+    elif payload.startswith("country_"):
+        country = payload.split("_", 1)[1]
+        user_data[chat_id]["country"] = country
+        user_state[chat_id] = "ASK_DATES"
+        send_message(chat_id, f"Отлично, направление: **{country}**.\n\n2️⃣ Напишите примерные даты вылета и количество ночей (например: *с 15 мая на 7 ночей*):")
+
+    elif payload == "hot_tours":
+        send_message(
+            chat_id,
+            "🔥 **Актуальные горящие предложения на этой неделе:**\n\n"
+            "• **Турция (Кемер)** — 5★, All Inclusive, 7 ночей — от 78 000 ₽/чел.\n"
+            "• **ОАЭ (Рас-эль-Хайма)** — 4★, завтраки, 6 ночей — от 69 000 ₽/чел.\n"
+            "• **Египет (Шарм-эль-Шейх)** — 5★, All Inclusive, 7 ночей — от 84 000 ₽/чел.\n\n"
+            "Чтобы забронировать или уточнить детали, нажмите «Подобрать тур»."
+        )
+        main_menu(chat_id)
+
+    elif payload == "call_manager":
+        user_state[chat_id] = "ASK_CONTACT"
+        user_data[chat_id] = {"country": "Запрос консультации"}
+        send_message(chat_id, "Оставьте ваш номер телефона, и менеджер свяжется с вами в ближайшее время:")
+
+def handle_text(chat_id, text):
+    state = user_state.get(chat_id)
+
+    if text.lower() in ["/start", "старт", "меню"]:
+        main_menu(chat_id)
+        return
+
+    if state == "ASK_DATES":
+        user_data[chat_id]["dates"] = text
+        user_state[chat_id] = "ASK_PEOPLE"
+        send_message(chat_id, "3️⃣ Кто поедет? Укажите количество взрослых и возраст детей (например: *2 взрослых и ребенок 5 лет*):")
+
+    elif state == "ASK_PEOPLE":
+        user_data[chat_id]["people"] = text
+        user_state[chat_id] = "ASK_CONTACT"
+        send_message(chat_id, "4️⃣ Почти готово! Оставьте ваш **номер телефона**, чтобы мы отправили подборку лучших отелей:")
+
+    elif state == "ASK_CONTACT":
+        user_data[chat_id]["contact"] = text
+        data = user_data[chat_id]
+        
+        # Отправляем заявку менеджеру
+        lead_text = (
+            "🚨 **Новая заявка из бота MAX!**\n\n"
+            f"🌍 **Направление:** {data.get('country', '-')}\n"
+            f"📅 **Даты и ночи:** {data.get('dates', '-')}\n"
+            f"👨‍👩‍👧 **Состав:** {data.get('people', '-')}\n"
+            f"📞 **Контакт:** {data.get('contact', '-')}"
+        )
+        send_message(MANAGER_CHAT_ID, lead_text)
+        
+        send_message(chat_id, "✅ Спасибо! Ваша заявка передана менеджеру. Мы уже подбираем лучшие варианты и скоро свяжемся с вами.")
+        user_state[chat_id] = "DONE"
+    else:
+        main_menu(chat_id)
+
+def run_bot():
+    marker = None
+    print("Бот турагентства в MAX запущен...")
+    while True:
+        try:
+            params = {"access_token": BOT_TOKEN, "timeout": 30}
+            if marker:
+                params["marker"] = marker
+            
+            resp = requests.get(f"{API_URL}/updates", params=params, timeout=35).json()
+            marker = resp.get("marker", marker)
+            
+            for update in resp.get("updates", []):
+                upd_type = update.get("update_type")
+                if upd_type == "bot_started":
+                    main_menu(update["chat_id"])
+                elif upd_type == "message_callback":
+                    chat_id = update["message"]["recipient"]["chat_id"]
+                    handle_callback(chat_id, update["callback"]["payload"])
+                elif upd_type == "message_created":
+                    msg = update["message"]
+                    if not msg["sender"].get("is_bot"):
+                        chat_id = msg["recipient"]["chat_id"]
+                        text = msg.get("body", {}).get("text", "")
+                        handle_text(chat_id, text)
+        except Exception as e:
+            print(f"Ошибка цикла: {e}")
+            time.sleep(3)
+
+if __name__ == "__main__":
+    run_bot()
